@@ -66,7 +66,7 @@ cmake --preset windows-x64
 cmake --build --preset windows-x64 --config RelWithDebInfo
 ```
 
-The template stages the runnable bundle and resources under `build_x64\rundir\RelWithDebInfo\`; use its packaging workflows or copy that output into `%APPDATA%\obs-studio\plugins\`.
+The template stages the runnable bundle and resources under `build_x64\rundir\RelWithDebInfo\obs-ken-burns-slideshow\`. Copy that folder into `%APPDATA%\obs-studio\plugins\`, then restart OBS.
 
 ### Linux
 
@@ -75,7 +75,7 @@ cmake --preset ubuntu-x86_64
 cmake --build --preset ubuntu-x86_64
 ```
 
-The template stages the shared object and resources under `build_x86_64\rundir\` and provides packaging helpers that write to `release/`. For a manual install, copy the shared object to `~/.config/obs-studio/plugins/obs-ken-burns-slideshow/bin/64bit/` and the `data/` folder to `~/.config/obs-studio/plugins/obs-ken-burns-slideshow/data/`.
+The template stages the shared object and resources under `build_x86_64\rundir\`. For a manual install, copy the shared object to `~/.config/obs-studio/plugins/obs-ken-burns-slideshow/bin/64bit/` and the `data/` folder to `~/.config/obs-studio/plugins/obs-ken-burns-slideshow/data/`.
 
 ## Usage
 
