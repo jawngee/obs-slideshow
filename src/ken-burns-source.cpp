@@ -176,7 +176,8 @@ struct SlideState {
 	std::string path;
 	Dimensions dims;
 	double elapsed = 0.0;
-	double duration = 0.0;
+	double interval = 0.0; /* Time until the next slide change starts. */
+	double duration = 0.0; /* Full visible/motion lifetime, including transition out. */
 	bool use_plan = false;
 	MotionPlan plan;
 };
@@ -492,8 +493,8 @@ struct KenBurnsSource {
 	bool stopped_ = false;
 	bool manual_ = false;
 	bool pause_on_deactivate_ = false;
-	/* ZoomInThenOut alternates direction per slide; false means ZoomIn. */
-	bool alternate_zoom_out_ = false;
+	/* Alternating motion modes flip direction per slide; false is the first direction. */
+	bool alternate_direction_ = false;
 	enum obs_media_state state_ = OBS_MEDIA_STATE_NONE;
 
 	std::vector<size_t> order_;
@@ -525,12 +526,13 @@ struct KenBurnsSource {
 		slide.path = item.path;
 		slide.dims = item.dims;
 		slide.elapsed = elapsed;
+		slide.interval = slide_interval_seconds(cfg_);
 		slide.duration = slide_duration_seconds(cfg_);
 		if (cfg_.ken_burns) {
 			slide.use_plan = true;
 			slide.plan = make_motion_plan(cfg_.motion, cfg_.zoom_percent, item.dims,
 						      output_dims_, cfg_.scale, cfg_.ease, rng_, nullptr,
-						      alternate_zoom_out_);
+						      alternate_direction_);
 		}
 	}
 
@@ -577,7 +579,7 @@ struct KenBurnsSource {
 		order_.clear();
 		order_pos_ = 0;
 		has_next_ = false;
-		alternate_zoom_out_ = false;
+		alternate_direction_ = false;
 
 		const size_t count = files_.size();
 		if (count == 0) {
@@ -638,7 +640,7 @@ struct KenBurnsSource {
 		if (use_order)
 			order_pos_ = new_order_pos;
 		/* Every slide change flips direction, including Next/Previous and loops. */
-		alternate_zoom_out_ = !alternate_zoom_out_;
+		alternate_direction_ = !alternate_direction_;
 		prepare_slide_locked(current_, target, elapsed);
 		if (had_old && uses_transition(cfg_)) {
 			previous_ = old;
@@ -834,25 +836,38 @@ struct KenBurnsSource {
 			if (!current_.active)
 				return;
 
-			/* Transitions complete even while media is paused (manual next/prev). */
+			/* Transitions and fade-outs complete even while paused or stopped. */
 			advance_animations_locked(seconds);
+
+			bool advance_current = !manual_ && !pause_on_deactivate_ && !stopped_ &&
+					       !finished_;
+			if (transition_active_ || ending_active_)
+				advance_current = true;
+			/* Let the final slide finish its motion while it remains visible. */
+			if (finished_ && !ended_hidden_ && !stopped_)
+				advance_current = true;
+
+			if (advance_current && !ended_hidden_) {
+				current_.elapsed = std::min(current_.elapsed + seconds,
+							   current_.duration);
+			}
+			if (transition_active_ && previous_.active) {
+				previous_.elapsed = std::min(previous_.elapsed + seconds,
+							     previous_.duration);
+			}
 
 			if (manual_ || pause_on_deactivate_ || stopped_ || finished_)
 				return;
 
-			current_.elapsed += seconds;
-			if (transition_active_ && previous_.active)
-				previous_.elapsed += seconds;
-
-			if (current_.elapsed < current_.duration)
+			if (current_.elapsed < current_.interval)
 				return;
 
 			if (!has_next_) {
-				finished_ = true;
-				current_.elapsed = current_.duration;
-				state_ = OBS_MEDIA_STATE_ENDED;
-				events.ended = true;
+				/* Start the ending transition at slide_time; motion continues through it. */
 				if (cfg_.hide_when_done) {
+					finished_ = true;
+					state_ = OBS_MEDIA_STATE_ENDED;
+					events.ended = true;
 					transition_active_ = false;
 					previous_.active = false;
 					if (uses_transition(cfg_)) {
@@ -862,13 +877,20 @@ struct KenBurnsSource {
 						ending_active_ = false;
 						ended_hidden_ = true;
 					}
-				} else {
+					return;
+				}
+				/* Holding the last slide: finish its motion, then report ended. */
+				if (current_.elapsed >= current_.duration) {
+					finished_ = true;
+					current_.elapsed = current_.duration;
+					state_ = OBS_MEDIA_STATE_ENDED;
+					events.ended = true;
 					ending_active_ = false;
 				}
 				return;
 			}
 
-			const double overshoot = current_.elapsed - current_.duration;
+			const double overshoot = current_.elapsed - current_.interval;
 			const size_t target = next_index_;
 			const bool use_order = !cfg_.loop;
 			const size_t new_pos = order_pos_ + 1;
@@ -1692,19 +1714,26 @@ obs_properties_t *kb_properties(void *data)
 	obs_property_list_add_string(p, KB_TEXT("Motion.Random"), motion_id(Motion::Random));
 	obs_property_list_add_string(p, KB_TEXT("Motion.ZoomIn"), motion_id(Motion::ZoomIn));
 	obs_property_list_add_string(p, KB_TEXT("Motion.ZoomOut"), motion_id(Motion::ZoomOut));
-	obs_property_list_add_string(p, KB_TEXT("Motion.ZoomInOut"), motion_id(Motion::ZoomInOut));
-	obs_property_list_add_string(p, KB_TEXT("Motion.ZoomInOrOut"),
-				     motion_id(Motion::ZoomInOrOut));
-	obs_property_list_add_string(p, KB_TEXT("Motion.ZoomInThenOut"),
-				     motion_id(Motion::ZoomInThenOut));
+	obs_property_list_add_string(p, KB_TEXT("Motion.ZoomRandomDirection"),
+				     motion_id(Motion::ZoomRandomDirection));
+	obs_property_list_add_string(p, KB_TEXT("Motion.ZoomAlternatingDirection"),
+				     motion_id(Motion::ZoomAlternatingDirection));
 	obs_property_list_add_string(p, KB_TEXT("Motion.PanLeftToRight"),
 				     motion_id(Motion::PanLeftToRight));
 	obs_property_list_add_string(p, KB_TEXT("Motion.PanRightToLeft"),
 				     motion_id(Motion::PanRightToLeft));
+	obs_property_list_add_string(p, KB_TEXT("Motion.PanHorizontalRandomDirection"),
+				     motion_id(Motion::PanHorizontalRandomDirection));
+	obs_property_list_add_string(p, KB_TEXT("Motion.PanHorizontalAlternatingDirection"),
+				     motion_id(Motion::PanHorizontalAlternatingDirection));
 	obs_property_list_add_string(p, KB_TEXT("Motion.PanTopToBottom"),
 				     motion_id(Motion::PanTopToBottom));
 	obs_property_list_add_string(p, KB_TEXT("Motion.PanBottomToTop"),
 				     motion_id(Motion::PanBottomToTop));
+	obs_property_list_add_string(p, KB_TEXT("Motion.PanVerticalRandomDirection"),
+				     motion_id(Motion::PanVerticalRandomDirection));
+	obs_property_list_add_string(p, KB_TEXT("Motion.PanVerticalAlternatingDirection"),
+				     motion_id(Motion::PanVerticalAlternatingDirection));
 	obs_property_set_long_description(p, KB_TEXT("Motion.Description"));
 
 	p = obs_properties_add_bool(kb_group, S_KB_EASE, KB_TEXT("Ease"));
@@ -1811,7 +1840,7 @@ void kb_defaults(obs_data_t *settings)
 {
 	obs_data_set_default_string(settings, S_TRANSITION, "fade");
 	obs_data_set_default_int(settings, S_SLIDE_TIME, 8000);
-	obs_data_set_default_int(settings, S_TR_SPEED, 700);
+	obs_data_set_default_int(settings, S_TR_SPEED, 1000);
 	obs_data_set_default_string(settings, S_CUSTOM_SIZE, "Auto");
 	obs_data_set_default_string(settings, S_BEHAVIOR, behavior_id(PlaybackBehavior::AlwaysPlay));
 	obs_data_set_default_string(settings, S_MODE, slide_mode_id(SlideMode::Auto));

@@ -28,7 +28,6 @@ namespace kb {
 
 namespace {
 
-constexpr double kPi = 3.14159265358979323846;
 constexpr double kDefaultZoomPercent = 120.0;
 
 bool iequals(const std::string &a, const char *b)
@@ -248,12 +247,17 @@ bool uses_transition(const Config &config)
 	return config.transition != Transition::Cut && normalized_transition_speed_ms(config) > 0;
 }
 
+double slide_interval_seconds(const Config &config)
+{
+	return static_cast<double>(normalized_slide_time_ms(config)) / 1000.0;
+}
+
 double slide_duration_seconds(const Config &config)
 {
-	int ms = normalized_slide_time_ms(config);
-	if (config.transition != Transition::Cut)
-		ms += normalized_transition_speed_ms(config);
-	return static_cast<double>(ms) / 1000.0;
+	double seconds = slide_interval_seconds(config);
+	if (uses_transition(config))
+		seconds += transition_duration_seconds(config);
+	return seconds;
 }
 
 double transition_duration_seconds(const Config &config)
@@ -278,13 +282,12 @@ View base_view(const Dimensions &image, const Dimensions &output, ScaleMode scal
 
 MotionPlan make_motion_plan(Motion requested, double zoom_percent, const Dimensions &image,
 			    const Dimensions &output, ScaleMode scale, bool ease, Rng &rng,
-			    MotionKind *resolved_kind, bool alternate_zoom_out)
+			    MotionKind *resolved_kind, bool alternate_direction)
 {
 	MotionPlan plan;
 	plan.ease = ease;
 	plan.start = full_camera();
 	plan.end = full_camera();
-	plan.focus = full_camera();
 
 	const double safe_zoom = std::isfinite(zoom_percent) ? zoom_percent : kDefaultZoomPercent;
 	const double zoom = std::clamp(safe_zoom, kMinZoomPercent, kMaxZoomPercent) / 100.0;
@@ -306,12 +309,12 @@ MotionPlan make_motion_plan(Motion requested, double zoom_percent, const Dimensi
 	center_range(view_u, &u_lo, &u_hi);
 	center_range(view_v, &v_lo, &v_hi);
 
-	const bool random = requested == Motion::Random;
+	const bool random_focus = requested == Motion::Random;
 	MotionKind kind = MotionKind::ZoomIn;
 	switch (requested) {
 	case Motion::Random:
-		/* Seven concrete motions; ordering doubles as the kind enum. */
-		kind = static_cast<MotionKind>(rng.next_below(7));
+		/* Six concrete motions; ordering doubles as the kind enum. */
+		kind = static_cast<MotionKind>(rng.next_below(6));
 		break;
 	case Motion::ZoomIn:
 		kind = MotionKind::ZoomIn;
@@ -319,14 +322,11 @@ MotionPlan make_motion_plan(Motion requested, double zoom_percent, const Dimensi
 	case Motion::ZoomOut:
 		kind = MotionKind::ZoomOut;
 		break;
-	case Motion::ZoomInOut:
-		kind = MotionKind::ZoomInOut;
-		break;
-	case Motion::ZoomInOrOut:
+	case Motion::ZoomRandomDirection:
 		kind = rng.next_below(2) == 0 ? MotionKind::ZoomIn : MotionKind::ZoomOut;
 		break;
-	case Motion::ZoomInThenOut:
-		kind = alternate_zoom_out ? MotionKind::ZoomOut : MotionKind::ZoomIn;
+	case Motion::ZoomAlternatingDirection:
+		kind = alternate_direction ? MotionKind::ZoomOut : MotionKind::ZoomIn;
 		break;
 	case Motion::PanLeftToRight:
 		kind = MotionKind::PanLeftToRight;
@@ -334,11 +334,27 @@ MotionPlan make_motion_plan(Motion requested, double zoom_percent, const Dimensi
 	case Motion::PanRightToLeft:
 		kind = MotionKind::PanRightToLeft;
 		break;
+	case Motion::PanHorizontalRandomDirection:
+		kind = rng.next_below(2) == 0 ? MotionKind::PanLeftToRight
+					     : MotionKind::PanRightToLeft;
+		break;
+	case Motion::PanHorizontalAlternatingDirection:
+		kind = alternate_direction ? MotionKind::PanRightToLeft
+					   : MotionKind::PanLeftToRight;
+		break;
 	case Motion::PanTopToBottom:
 		kind = MotionKind::PanTopToBottom;
 		break;
 	case Motion::PanBottomToTop:
 		kind = MotionKind::PanBottomToTop;
+		break;
+	case Motion::PanVerticalRandomDirection:
+		kind = rng.next_below(2) == 0 ? MotionKind::PanTopToBottom
+					     : MotionKind::PanBottomToTop;
+		break;
+	case Motion::PanVerticalAlternatingDirection:
+		kind = alternate_direction ? MotionKind::PanBottomToTop
+					   : MotionKind::PanTopToBottom;
 		break;
 	}
 	plan.kind = kind;
@@ -346,9 +362,8 @@ MotionPlan make_motion_plan(Motion requested, double zoom_percent, const Dimensi
 		*resolved_kind = kind;
 
 	/* Explicit zooms aim at the center; Random zooms drift toward a random point. */
-	const Camera focus{random ? random_range(rng, u_lo, u_hi) : 0.5,
-			   random ? random_range(rng, v_lo, v_hi) : 0.5, zoom};
-	plan.focus = focus;
+	const Camera focus{random_focus ? random_range(rng, u_lo, u_hi) : 0.5,
+			   random_focus ? random_range(rng, v_lo, v_hi) : 0.5, zoom};
 
 	switch (kind) {
 	case MotionKind::ZoomIn:
@@ -361,18 +376,12 @@ MotionPlan make_motion_plan(Motion requested, double zoom_percent, const Dimensi
 		plan.end = full_camera();
 		plan.active = zoom > 1.0 + 1e-9;
 		break;
-	case MotionKind::ZoomInOut:
-		plan.start = full_camera();
-		plan.end = full_camera();
-		plan.focus = Camera{focus.u, focus.v, zoom};
-		plan.active = zoom > 1.0 + 1e-9;
-		break;
 	case MotionKind::PanLeftToRight:
 	case MotionKind::PanRightToLeft:
 	case MotionKind::PanTopToBottom:
 	case MotionKind::PanBottomToTop: {
-		const double perp_u = random ? random_range(rng, u_lo, u_hi) : 0.5;
-		const double perp_v = random ? random_range(rng, v_lo, v_hi) : 0.5;
+		const double perp_u = random_focus ? random_range(rng, u_lo, u_hi) : 0.5;
+		const double perp_v = random_focus ? random_range(rng, v_lo, v_hi) : 0.5;
 		const Camera panned_left{u_lo, perp_v, zoom};
 		const Camera panned_right{u_hi, perp_v, zoom};
 		const Camera panned_top{perp_u, v_lo, zoom};
@@ -423,18 +432,9 @@ View evaluate_motion(const MotionPlan &plan, double progress, const Dimensions &
 	const double t = clamp01(progress);
 	const double eased = plan.ease ? cubic_ease_in_out(t) : t;
 	Camera camera;
-
-	if (plan.kind == MotionKind::ZoomInOut) {
-		/* Start and end at the full view, peaking at focus/max_zoom halfway. */
-		const double phase = std::sin(kPi * eased);
-		camera.zoom = 1.0 + (plan.focus.zoom - 1.0) * phase;
-		camera.u = 0.5 + (plan.focus.u - 0.5) * phase;
-		camera.v = 0.5 + (plan.focus.v - 0.5) * phase;
-	} else {
-		camera.u = plan.start.u + (plan.end.u - plan.start.u) * eased;
-		camera.v = plan.start.v + (plan.end.v - plan.start.v) * eased;
-		camera.zoom = plan.start.zoom + (plan.end.zoom - plan.start.zoom) * eased;
-	}
+	camera.u = plan.start.u + (plan.end.u - plan.start.u) * eased;
+	camera.v = plan.start.v + (plan.end.v - plan.start.v) * eased;
+	camera.zoom = plan.start.zoom + (plan.end.zoom - plan.start.zoom) * eased;
 
 	if (!(camera.zoom >= 1.0))
 		camera.zoom = 1.0;
@@ -518,20 +518,26 @@ const char *motion_id(Motion motion)
 		return "zoom_in";
 	case Motion::ZoomOut:
 		return "zoom_out";
-	case Motion::ZoomInOut:
-		return "zoom_in_out";
-	case Motion::ZoomInOrOut:
-		return "zoom_in_or_out";
-	case Motion::ZoomInThenOut:
-		return "zoom_in_then_out";
+	case Motion::ZoomRandomDirection:
+		return "zoom_random_direction";
+	case Motion::ZoomAlternatingDirection:
+		return "zoom_alternating_direction";
 	case Motion::PanLeftToRight:
 		return "pan_left_to_right";
 	case Motion::PanRightToLeft:
 		return "pan_right_to_left";
+	case Motion::PanHorizontalRandomDirection:
+		return "pan_horizontal_random_direction";
+	case Motion::PanHorizontalAlternatingDirection:
+		return "pan_horizontal_alternating_direction";
 	case Motion::PanTopToBottom:
 		return "pan_top_to_bottom";
 	case Motion::PanBottomToTop:
 		return "pan_bottom_to_top";
+	case Motion::PanVerticalRandomDirection:
+		return "pan_vertical_random_direction";
+	case Motion::PanVerticalAlternatingDirection:
+		return "pan_vertical_alternating_direction";
 	case Motion::Random:
 	default:
 		return "random";
@@ -544,20 +550,31 @@ Motion motion_from_id(const std::string &id)
 		return Motion::ZoomIn;
 	if (iequals(id, "zoom_out"))
 		return Motion::ZoomOut;
-	if (iequals(id, "zoom_in_out"))
-		return Motion::ZoomInOut;
-	if (iequals(id, "zoom_in_or_out"))
-		return Motion::ZoomInOrOut;
-	if (iequals(id, "zoom_in_then_out"))
-		return Motion::ZoomInThenOut;
+	if (iequals(id, "zoom_random_direction"))
+		return Motion::ZoomRandomDirection;
+	if (iequals(id, "zoom_alternating_direction"))
+		return Motion::ZoomAlternatingDirection;
 	if (iequals(id, "pan_left_to_right"))
 		return Motion::PanLeftToRight;
 	if (iequals(id, "pan_right_to_left"))
 		return Motion::PanRightToLeft;
+	if (iequals(id, "pan_horizontal_random_direction"))
+		return Motion::PanHorizontalRandomDirection;
+	if (iequals(id, "pan_horizontal_alternating_direction"))
+		return Motion::PanHorizontalAlternatingDirection;
 	if (iequals(id, "pan_top_to_bottom"))
 		return Motion::PanTopToBottom;
 	if (iequals(id, "pan_bottom_to_top"))
 		return Motion::PanBottomToTop;
+	if (iequals(id, "pan_vertical_random_direction"))
+		return Motion::PanVerticalRandomDirection;
+	if (iequals(id, "pan_vertical_alternating_direction"))
+		return Motion::PanVerticalAlternatingDirection;
+	/* Migrate motion IDs saved by 1.0.0. */
+	if (iequals(id, "zoom_in_or_out"))
+		return Motion::ZoomRandomDirection;
+	if (iequals(id, "zoom_in_then_out"))
+		return Motion::ZoomAlternatingDirection;
 	return Motion::Random;
 }
 

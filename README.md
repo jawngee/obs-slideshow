@@ -9,12 +9,13 @@ Built and tested against OBS Studio **33.0.3** (libobs 33).
 ## Features
 
 - **Ken Burns motion**
-  - Ten motion styles: Random, Zoom in, Zoom out, Zoom in and out, Zoom in or out, Zoom in then out, Pan left to right, Pan right to left, Pan top to bottom, Pan bottom to top.
-  - Zoom in or out randomly chooses zoom-in or zoom-out for each slide.
-  - Zoom in then out alternates zoom-in and zoom-out on every slide.
+  - Thirteen motion styles: Random, Zoom In, Zoom Out, Zoom Random Direction, Zoom Alternating Direction, Pan Left to Right, Pan Right to Left, Pan Horizontal Random Direction, Pan Horizontal Alternating Direction, Pan Top to Bottom, Pan Bottom to Top, Pan Vertical Random Direction, Pan Vertical Alternating Direction.
+  - Zoom Random Direction chooses zoom-in or zoom-out per slide; Zoom Alternating Direction alternates between them each slide.
+  - Pan Horizontal Random/Alternating Direction and Pan Vertical Random/Alternating Direction do the same for horizontal and vertical pans.
   - Zoom amount from 100% to 300% (default 120%).
   - Optional cubic ease-in/ease-out (on by default).
   - Random varies both the motion style and the zoom/pan focus point from slide to slide.
+  - Ken Burns motion continues throughout each slide's transition in and out.
 - **Two scaling modes**
   - **Fill frame (crop)** — cover scaling; photos always fill the canvas, with room for pan/zoom.
   - **Fit whole image** — contain scaling; the complete photo is shown, with transparent edges when aspect ratios differ.
@@ -97,14 +98,14 @@ Shared keys intentionally match OBS's built-in Image Slideshow settings.
 | Files | `files` | empty | Image files or folders. Folders are scanned in alphabetical order, non-recursively. |
 | Enable Ken Burns motion | `ken_burns` | `true` | When off, images are shown still using the selected scaling mode. |
 | Zoom amount | `kb_zoom` | `120` | 100–300 (%). Also supplies pan headroom. |
-| Motion | `kb_motion` | `random` | `random`, `zoom_in`, `zoom_out`, `zoom_in_out` (in then back out within each slide), `zoom_in_or_out` (random direction per slide), `zoom_in_then_out` (alternates direction each slide), `pan_left_to_right`, `pan_right_to_left`, `pan_top_to_bottom`, `pan_bottom_to_top`. |
+| Motion | `kb_motion` | `random` | `random`, `zoom_in`, `zoom_out`, `zoom_random_direction` (random direction per slide), `zoom_alternating_direction` (alternates each slide), `pan_left_to_right`, `pan_right_to_left`, `pan_horizontal_random_direction`, `pan_horizontal_alternating_direction`, `pan_top_to_bottom`, `pan_bottom_to_top`, `pan_vertical_random_direction`, `pan_vertical_alternating_direction`. |
 | Ease motion in and out | `kb_ease` | `true` | Cubic ease-in/out vs. constant speed. |
 | Scaling | `kb_scale` | `fill` | `fill` (cover/crop) or `fit` (contain, transparent edges). |
 | Playback behavior | `playback_behavior` | `always_play` | `always_play`, `stop_restart`, `pause_unpause`. |
 | Slide mode | `slide_mode` | `mode_auto` | `mode_auto` or `mode_manual`. |
 | Transition | `transition` | `fade` | `cut`, `fade`, `swipe`, `slide`. |
 | Slide time | `slide_time` | `8000` | 50–3,600,000 ms. |
-| Transition speed | `transition_speed` | `700` | 0–3,600,000 ms. Ignored for Cut. |
+| Transition speed | `transition_speed` | `1000` | 0–3,600,000 ms. Ignored for Cut. |
 | Loop | `loop` | `true` | When off, playback stops after the last slide. |
 | Hide when done | `hide` | `false` | When off, the last slide stays on screen; when on, the source fades/hides out using the selected transition. |
 | Randomize | `randomize` | `false` | With Loop off, every image is played once in shuffled order, then playback ends. With Loop on, images are picked randomly without immediate repeats. |
@@ -112,11 +113,11 @@ Shared keys intentionally match OBS's built-in Image Slideshow settings.
 
 ### Timing and motion behavior
 
-- As with OBS's built-in source, a slide with a Fade/Swipe/Slide transition stays on screen for `slide_time + transition_speed`; the transition runs during the first `transition_speed` of each slide. Cut slides last `slide_time` (minimum 50 ms; transition slides have a 100 ms slide-time minimum).
-- Ken Burns progress spans the whole slide duration, so the incoming image is already moving while it fades/wipes/slides in. The outgoing image holds its final framing during the transition.
+- As with OBS's built-in source, a slide with a Fade/Swipe/Slide transition stays on screen for `slide_time + transition_speed`: the transition to the next slide begins after `slide_time` and runs for `transition_speed` while the outgoing slide is still visible. Cut slides last `slide_time` (minimum 50 ms; transition slides have a 100 ms slide-time minimum).
+- Ken Burns progress spans the whole slide lifetime, so both the outgoing image and the incoming image keep moving during the transition. For a transitioned slide, motion runs from the start of its transition-in through the end of its transition-out.
 - Pan motions use the configured zoom as headroom. When the canvas and photo have the same aspect, panning needs zoom above 100%; at 100% a pan becomes a centered still. With a different aspect ratio, Fill mode may already have horizontal or vertical room to pan at 100%.
-- **Zoom in or out** randomly chooses between zooming in and zooming out for each slide, centered on the photo with the configured zoom amount.
-- **Zoom in then out** alternates direction on every slide: the first slide zooms in, the second zooms out, the third zooms in, and so on. The alternation continues through automatic advances, loops and manual Next/Previous. Restarting playback always starts with zoom in. Unlike **Zoom in and out**, which zooms in and back out within a single slide, each slide here moves in only one direction.
+- **Zoom Random Direction** randomly chooses zoom-in or zoom-out for each slide, centered on the photo with the configured zoom amount. **Zoom Alternating Direction** alternates zoom-in and zoom-out on every slide; the first slide zooms in, and restarting playback resets to zoom in.
+- **Pan Horizontal Random/Alternating Direction** and **Pan Vertical Random/Alternating Direction** apply the same random/alternating rule to horizontal and vertical pans. Alternation continues through automatic advances, loops and manual Next/Previous.
 - Manual mode starts paused on the first slide. Use the Next/Previous hotkeys or media controls to step through images; transitions still animate while paused. Pressing Play switches to automatic playback.
 - Randomize + Loop off uses a shuffled play order, so Previous/Next walk that order and no photo repeats before the show ends.
 
@@ -155,9 +156,9 @@ cmake --build build_macos --config RelWithDebInfo --target ken-burns-core-tests
 ctest --test-dir build_macos -C RelWithDebInfo --output-on-failure
 ```
 
-The tests cover RNG/shuffle, easing, size/aspect resolution, duration rules, Fill/Fit viewports, every Ken Burns motion style (including random and alternating zoom direction plans), bounds invariants across mixed aspect ratios, ID parsing, extension filtering, and header parsing for each supported format.
+The tests cover RNG/shuffle, easing, size/aspect resolution, duration rules, Fill/Fit viewports, every Ken Burns motion style (including random and alternating zoom/pan directions), bounds invariants across mixed aspect ratios, ID parsing, extension filtering, and header parsing for each supported format.
 
-For end-to-end verification, the plugin was exercised inside OBS Studio 33.0.3 over obs-websocket: zoom and pan motion, random zoom-in/zoom-out selection, alternating zoom direction across automatic and manual slide changes, all four transitions, manual mode and media controls, stop/restart/pause behaviors across scene activation, loop off with hold and hide, randomized one-pass playback, Fit/Fill output, animated GIFs, folder expansion, format coverage, corrupt-file skipping, live settings updates, and properties UI localization/disabled states.
+For end-to-end verification, the plugin was exercised inside OBS Studio 33.0.3 over obs-websocket: zoom and pan motion, random/alternating zoom and pan directions, continuous motion through transitions, all four transitions, manual mode and media controls, stop/restart/pause behaviors across scene activation, loop off with hold and hide, randomized one-pass playback, Fit/Fill output, animated GIFs, folder expansion, format coverage, corrupt-file skipping, live settings updates, and properties UI localization/disabled states.
 
 ## Credits and License
 

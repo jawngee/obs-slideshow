@@ -190,33 +190,41 @@ void test_output_size_and_durations()
 	      Dimensions{kMaxOutputDimension, kMaxOutputDimension});
 	CHECK(resolve_output_size({4000, 3000}, "0x1080") == Dimensions{4000, 3000});
 
+	CHECK(Config{}.transition_speed_ms == 1000);
+
 	Config cfg;
 	cfg.transition = Transition::Fade;
 	cfg.slide_time_ms = 8000;
 	cfg.transition_speed_ms = 700;
 	CHECK(uses_transition(cfg));
+	CHECK_NEAR(slide_interval_seconds(cfg), 8.0, kEps);
 	CHECK_NEAR(slide_duration_seconds(cfg), 8.7, kEps);
 	CHECK_NEAR(transition_duration_seconds(cfg), 0.7, kEps);
 
 	cfg.transition = Transition::Cut;
 	CHECK(!uses_transition(cfg));
+	CHECK_NEAR(slide_interval_seconds(cfg), 8.0, kEps);
 	CHECK_NEAR(slide_duration_seconds(cfg), 8.0, kEps);
 	CHECK_NEAR(transition_duration_seconds(cfg), 0.0, kEps);
 
 	cfg.transition = Transition::Swipe;
 	cfg.transition_speed_ms = 0;
 	CHECK(!uses_transition(cfg));
+	CHECK_NEAR(slide_interval_seconds(cfg), 8.0, kEps);
 	CHECK_NEAR(slide_duration_seconds(cfg), 8.0, kEps);
 
 	cfg.slide_time_ms = 10;
 	cfg.transition_speed_ms = 300;
-	CHECK_NEAR(slide_duration_seconds(cfg), 0.4, kEps); /* 100ms minimum + 300ms */
+	CHECK_NEAR(slide_interval_seconds(cfg), 0.1, kEps); /* 100ms minimum */
+	CHECK_NEAR(slide_duration_seconds(cfg), 0.4, kEps);  /* + 300ms transition */
 	cfg.transition = Transition::Cut;
+	CHECK_NEAR(slide_interval_seconds(cfg), 0.05, kEps);
 	CHECK_NEAR(slide_duration_seconds(cfg), 0.05, kEps);
 	cfg.transition_speed_ms = -500;
 	cfg.slide_time_ms = 99999999;
 	cfg.transition = Transition::Fade;
 	CHECK(uses_transition(cfg) == false);
+	CHECK_NEAR(slide_interval_seconds(cfg), static_cast<double>(kMaxSlideTimeMs) / 1000.0, kEps);
 	CHECK_NEAR(slide_duration_seconds(cfg), static_cast<double>(kMaxSlideTimeMs) / 1000.0, kEps);
 
 	const std::vector<Dimensions> sizes{{100, 200}, {400, 300}, {1920, 50}, {0, 0}};
@@ -299,31 +307,7 @@ void test_zoom_motion()
 	CHECK_NEAR(quarter.size_u, 1.0 / 1.25, kEps);
 }
 
-void test_zoom_in_out_motion()
-{
-	const Dimensions image{1600, 900};
-	const Dimensions out{1600, 900};
-	Rng rng(11);
-	MotionPlan plan =
-		make_motion_plan(Motion::ZoomInOut, 120.0, image, out, ScaleMode::Fill, false, rng);
-	CHECK(plan.kind == MotionKind::ZoomInOut);
-	CHECK(plan.active);
-	const View start = evaluate_motion(plan, 0.0, image, out, ScaleMode::Fill);
-	const View quarter = evaluate_motion(plan, 0.25, image, out, ScaleMode::Fill);
-	const View peak = evaluate_motion(plan, 0.5, image, out, ScaleMode::Fill);
-	const View three_quarter = evaluate_motion(plan, 0.75, image, out, ScaleMode::Fill);
-	const View end = evaluate_motion(plan, 1.0, image, out, ScaleMode::Fill);
-	CHECK_NEAR(start.size_u, 1.0, kEps);
-	CHECK_NEAR(end.size_u, 1.0, kEps);
-	CHECK_NEAR(peak.size_u, 1.0 / 1.2, kEps);
-	CHECK_NEAR(quarter.size_u, three_quarter.size_u, kEps);
-	CHECK(quarter.size_u < start.size_u);
-	CHECK(peak.size_u < quarter.size_u);
-	CHECK_NEAR(peak.center_u, 0.5, kEps);
-	CHECK_NEAR(peak.center_v, 0.5, kEps);
-}
-
-void test_zoom_in_or_out_motion()
+void test_zoom_random_direction_motion()
 {
 	const Dimensions image{1600, 900};
 	const Dimensions out{1600, 900};
@@ -331,21 +315,27 @@ void test_zoom_in_or_out_motion()
 	int zoom_in_count = 0;
 	int zoom_out_count = 0;
 	for (int i = 0; i < 200; ++i) {
-		MotionKind kind = MotionKind::ZoomInOut;
-		MotionPlan plan = make_motion_plan(Motion::ZoomInOrOut, 150.0, image, out,
+		MotionKind kind = MotionKind::PanLeftToRight;
+		MotionPlan plan = make_motion_plan(Motion::ZoomRandomDirection, 150.0, image, out,
 						   ScaleMode::Fill, false, rng, &kind);
 		CHECK(plan.kind == kind);
 		CHECK(plan.active);
-		CHECK_NEAR(plan.focus.u, 0.5, kEps);
-		CHECK_NEAR(plan.focus.v, 0.5, kEps);
 		if (kind == MotionKind::ZoomIn) {
 			++zoom_in_count;
 			CHECK_NEAR(plan.start.zoom, 1.0, kEps);
 			CHECK_NEAR(plan.end.zoom, 1.5, kEps);
+			CHECK_NEAR(plan.start.u, 0.5, kEps);
+			CHECK_NEAR(plan.end.u, 0.5, kEps);
+			CHECK_NEAR(plan.start.v, 0.5, kEps);
+			CHECK_NEAR(plan.end.v, 0.5, kEps);
 		} else if (kind == MotionKind::ZoomOut) {
 			++zoom_out_count;
 			CHECK_NEAR(plan.start.zoom, 1.5, kEps);
 			CHECK_NEAR(plan.end.zoom, 1.0, kEps);
+			CHECK_NEAR(plan.start.u, 0.5, kEps);
+			CHECK_NEAR(plan.end.u, 0.5, kEps);
+			CHECK_NEAR(plan.start.v, 0.5, kEps);
+			CHECK_NEAR(plan.end.v, 0.5, kEps);
 		} else {
 			CHECK(false);
 		}
@@ -357,25 +347,29 @@ void test_zoom_in_or_out_motion()
 	Rng first(99);
 	Rng second(99);
 	for (int i = 0; i < 20; ++i) {
-		MotionKind first_kind = MotionKind::ZoomInOut;
-		MotionKind second_kind = MotionKind::ZoomInOut;
-		MotionPlan first_plan = make_motion_plan(Motion::ZoomInOrOut, 120.0, image, out,
-							 ScaleMode::Fill, true, first, &first_kind);
-		MotionPlan second_plan = make_motion_plan(Motion::ZoomInOrOut, 120.0, image, out,
-							  ScaleMode::Fill, true, second, &second_kind);
+		MotionKind first_kind = MotionKind::PanLeftToRight;
+		MotionKind second_kind = MotionKind::PanLeftToRight;
+		MotionPlan first_plan = make_motion_plan(Motion::ZoomRandomDirection, 120.0, image,
+							 out, ScaleMode::Fill, true, first,
+							 &first_kind);
+		MotionPlan second_plan = make_motion_plan(Motion::ZoomRandomDirection, 120.0, image,
+							  out, ScaleMode::Fill, true, second,
+							  &second_kind);
 		CHECK(first_kind == second_kind);
 		CHECK(first_plan.kind == second_plan.kind);
+		CHECK_NEAR(first_plan.start.zoom, second_plan.start.zoom, kEps);
+		CHECK_NEAR(first_plan.end.zoom, second_plan.end.zoom, kEps);
 	}
 }
 
-void test_zoom_in_then_out_motion()
+void test_zoom_alternating_direction_motion()
 {
 	const Dimensions image{1600, 900};
 	const Dimensions out{1600, 900};
 	Rng rng(17);
 
-	MotionKind kind = MotionKind::ZoomInOut;
-	MotionPlan zoom_in = make_motion_plan(Motion::ZoomInThenOut, 150.0, image, out,
+	MotionKind kind = MotionKind::PanLeftToRight;
+	MotionPlan zoom_in = make_motion_plan(Motion::ZoomAlternatingDirection, 150.0, image, out,
 					      ScaleMode::Fill, false, rng, &kind, false);
 	CHECK(kind == MotionKind::ZoomIn);
 	CHECK(zoom_in.kind == MotionKind::ZoomIn);
@@ -387,9 +381,9 @@ void test_zoom_in_then_out_motion()
 	CHECK_NEAR(zoom_in.start.v, 0.5, kEps);
 	CHECK_NEAR(zoom_in.end.v, 0.5, kEps);
 
-	kind = MotionKind::ZoomInOut;
-	MotionPlan zoom_out = make_motion_plan(Motion::ZoomInThenOut, 150.0, image, out,
-					       ScaleMode::Fill, false, rng, &kind, true);
+	kind = MotionKind::PanLeftToRight;
+	MotionPlan zoom_out = make_motion_plan(Motion::ZoomAlternatingDirection, 150.0, image,
+					       out, ScaleMode::Fill, false, rng, &kind, true);
 	CHECK(kind == MotionKind::ZoomOut);
 	CHECK(zoom_out.kind == MotionKind::ZoomOut);
 	CHECK(zoom_out.active);
@@ -408,6 +402,10 @@ void test_pan_motion()
 	Rng rng(3);
 	const double view = 1.0 / 1.2;
 	const double half = view * 0.5;
+	const double u_lo = half;
+	const double u_hi = 1.0 - half;
+	const double v_lo = half;
+	const double v_hi = 1.0 - half;
 
 	MotionPlan lr =
 		make_motion_plan(Motion::PanLeftToRight, 120.0, image, out, ScaleMode::Fill, false, rng);
@@ -446,6 +444,89 @@ void test_pan_motion()
 	CHECK_NEAR(start.center_v, 1.0 - half, kEps);
 	CHECK_NEAR(end.center_v, half, kEps);
 
+	/* Random and alternating pan directions. */
+	Rng dir_rng(303);
+	int lr_count = 0;
+	int rl_count = 0;
+	for (int i = 0; i < 200; ++i) {
+		MotionKind kind = MotionKind::ZoomIn;
+		MotionPlan plan = make_motion_plan(Motion::PanHorizontalRandomDirection, 120.0,
+						   image, out, ScaleMode::Fill, false, dir_rng, &kind);
+		CHECK(plan.kind == kind);
+		if (kind == MotionKind::PanLeftToRight) {
+			++lr_count;
+			CHECK_NEAR(plan.start.u, u_lo, kEps);
+			CHECK_NEAR(plan.end.u, u_hi, kEps);
+		} else if (kind == MotionKind::PanRightToLeft) {
+			++rl_count;
+			CHECK_NEAR(plan.start.u, u_hi, kEps);
+			CHECK_NEAR(plan.end.u, u_lo, kEps);
+		} else {
+			CHECK(false);
+		}
+		CHECK_NEAR(plan.start.v, 0.5, kEps);
+		CHECK_NEAR(plan.end.v, 0.5, kEps);
+	}
+	CHECK(lr_count > 0 && rl_count > 0);
+
+	MotionKind kind = MotionKind::ZoomIn;
+	MotionPlan horizontal_alt = make_motion_plan(Motion::PanHorizontalAlternatingDirection,
+						     120.0, image, out, ScaleMode::Fill, false,
+						     dir_rng, &kind, false);
+	CHECK(kind == MotionKind::PanLeftToRight);
+	CHECK_NEAR(horizontal_alt.start.u, u_lo, kEps);
+	CHECK_NEAR(horizontal_alt.end.u, u_hi, kEps);
+	CHECK_NEAR(horizontal_alt.start.v, 0.5, kEps);
+
+	kind = MotionKind::ZoomIn;
+	horizontal_alt = make_motion_plan(Motion::PanHorizontalAlternatingDirection, 120.0, image,
+					  out, ScaleMode::Fill, false, dir_rng, &kind, true);
+	CHECK(kind == MotionKind::PanRightToLeft);
+	CHECK_NEAR(horizontal_alt.start.u, u_hi, kEps);
+	CHECK_NEAR(horizontal_alt.end.u, u_lo, kEps);
+	CHECK_NEAR(horizontal_alt.start.v, 0.5, kEps);
+
+	int tb_count = 0;
+	int bt_count = 0;
+	for (int i = 0; i < 200; ++i) {
+		MotionKind vertical_kind = MotionKind::ZoomIn;
+		MotionPlan plan = make_motion_plan(Motion::PanVerticalRandomDirection, 120.0, image,
+						   out, ScaleMode::Fill, false, dir_rng,
+						   &vertical_kind);
+		CHECK(plan.kind == vertical_kind);
+		if (vertical_kind == MotionKind::PanTopToBottom) {
+			++tb_count;
+			CHECK_NEAR(plan.start.v, v_lo, kEps);
+			CHECK_NEAR(plan.end.v, v_hi, kEps);
+		} else if (vertical_kind == MotionKind::PanBottomToTop) {
+			++bt_count;
+			CHECK_NEAR(plan.start.v, v_hi, kEps);
+			CHECK_NEAR(plan.end.v, v_lo, kEps);
+		} else {
+			CHECK(false);
+		}
+		CHECK_NEAR(plan.start.u, 0.5, kEps);
+		CHECK_NEAR(plan.end.u, 0.5, kEps);
+	}
+	CHECK(tb_count > 0 && bt_count > 0);
+
+	kind = MotionKind::ZoomIn;
+	MotionPlan vertical_alt = make_motion_plan(Motion::PanVerticalAlternatingDirection, 120.0,
+						   image, out, ScaleMode::Fill, false, dir_rng,
+						   &kind, false);
+	CHECK(kind == MotionKind::PanTopToBottom);
+	CHECK_NEAR(vertical_alt.start.v, v_lo, kEps);
+	CHECK_NEAR(vertical_alt.end.v, v_hi, kEps);
+	CHECK_NEAR(vertical_alt.start.u, 0.5, kEps);
+
+	kind = MotionKind::ZoomIn;
+	vertical_alt = make_motion_plan(Motion::PanVerticalAlternatingDirection, 120.0, image,
+					out, ScaleMode::Fill, false, dir_rng, &kind, true);
+	CHECK(kind == MotionKind::PanBottomToTop);
+	CHECK_NEAR(vertical_alt.start.v, v_hi, kEps);
+	CHECK_NEAR(vertical_alt.end.v, v_lo, kEps);
+	CHECK_NEAR(vertical_alt.start.u, 0.5, kEps);
+
 	/* Panning needs zoom headroom; at 100% there is nothing to pan across. */
 	MotionPlan no_zoom =
 		make_motion_plan(Motion::PanLeftToRight, 100.0, image, out, ScaleMode::Fill, false, rng);
@@ -472,7 +553,6 @@ void test_random_motion_and_bounds()
 	const Dimensions outputs[] = {{1920, 1080}, {1080, 1920}, {1000, 1000}};
 	bool seen_zoom_in = false;
 	bool seen_zoom_out = false;
-	bool seen_zoom_in_out = false;
 	bool seen_lr = false;
 	bool seen_rl = false;
 	bool seen_tb = false;
@@ -493,9 +573,12 @@ void test_random_motion_and_bounds()
 					CHECK(kind_a == kind_b);
 					CHECK(plan.kind == kind_a);
 					CHECK(plan_again.kind == kind_a);
-					CHECK_NEAR(plan.focus.u, plan_again.focus.u, kEps);
+					CHECK_NEAR(plan.start.u, plan_again.start.u, kEps);
+					CHECK_NEAR(plan.start.v, plan_again.start.v, kEps);
+					CHECK_NEAR(plan.start.zoom, plan_again.start.zoom, kEps);
 					CHECK_NEAR(plan.end.u, plan_again.end.u, kEps);
 					CHECK_NEAR(plan.end.v, plan_again.end.v, kEps);
+					CHECK_NEAR(plan.end.zoom, plan_again.end.zoom, kEps);
 
 					switch (kind_a) {
 					case MotionKind::ZoomIn:
@@ -503,9 +586,6 @@ void test_random_motion_and_bounds()
 						break;
 					case MotionKind::ZoomOut:
 						seen_zoom_out = true;
-						break;
-					case MotionKind::ZoomInOut:
-						seen_zoom_in_out = true;
 						break;
 					case MotionKind::PanLeftToRight:
 						seen_lr = true;
@@ -539,7 +619,7 @@ void test_random_motion_and_bounds()
 		}
 	}
 
-	CHECK(seen_zoom_in && seen_zoom_out && seen_zoom_in_out);
+	CHECK(seen_zoom_in && seen_zoom_out);
 	CHECK(seen_lr && seen_rl && seen_tb && seen_bt);
 
 	/* Fit mode: a square photo in a 16:9 canvas cannot crop horizontally at 120%. */
@@ -557,7 +637,7 @@ void test_random_motion_and_bounds()
 	}
 
 	/* Invalid inputs yield a benign static plan. */
-	MotionKind fallback = MotionKind::ZoomInOut;
+	MotionKind fallback = MotionKind::PanLeftToRight;
 	MotionPlan invalid = make_motion_plan(Motion::Random, 120.0, {0, 0}, wide, ScaleMode::Fill, true,
 					      rng, &fallback);
 	CHECK(fallback == MotionKind::ZoomIn);
@@ -582,12 +662,18 @@ void test_static_view_and_ids()
 	CHECK(transition_from_id("SWIPE") == Transition::Swipe);
 	CHECK(transition_from_id("bogus") == Transition::Fade);
 
-	for (Motion m : {Motion::Random, Motion::ZoomIn, Motion::ZoomOut, Motion::ZoomInOut,
-			 Motion::ZoomInOrOut, Motion::ZoomInThenOut, Motion::PanLeftToRight,
-			 Motion::PanRightToLeft, Motion::PanTopToBottom, Motion::PanBottomToTop}) {
+	for (Motion m : {Motion::Random, Motion::ZoomIn, Motion::ZoomOut,
+			 Motion::ZoomRandomDirection, Motion::ZoomAlternatingDirection,
+			 Motion::PanLeftToRight, Motion::PanRightToLeft,
+			 Motion::PanHorizontalRandomDirection,
+			 Motion::PanHorizontalAlternatingDirection, Motion::PanTopToBottom,
+			 Motion::PanBottomToTop, Motion::PanVerticalRandomDirection,
+			 Motion::PanVerticalAlternatingDirection}) {
 		CHECK(motion_from_id(motion_id(m)) == m);
 	}
 	CHECK(motion_from_id("PAN_LEFT_TO_RIGHT") == Motion::PanLeftToRight);
+	CHECK(motion_from_id("zoom_in_or_out") == Motion::ZoomRandomDirection);
+	CHECK(motion_from_id("zoom_in_then_out") == Motion::ZoomAlternatingDirection);
 	CHECK(motion_from_id("bogus") == Motion::Random);
 
 	CHECK(scale_mode_from_id(scale_mode_id(ScaleMode::Fill)) == ScaleMode::Fill);
@@ -781,9 +867,8 @@ int main()
 	test_output_size_and_durations();
 	test_base_views();
 	test_zoom_motion();
-	test_zoom_in_out_motion();
-	test_zoom_in_or_out_motion();
-	test_zoom_in_then_out_motion();
+	test_zoom_random_direction_motion();
+	test_zoom_alternating_direction_motion();
 	test_pan_motion();
 	test_random_motion_and_bounds();
 	test_static_view_and_ids();

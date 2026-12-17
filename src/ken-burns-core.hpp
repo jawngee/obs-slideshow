@@ -44,13 +44,16 @@ enum class Motion {
 	Random,
 	ZoomIn,
 	ZoomOut,
-	ZoomInOut,
-	ZoomInOrOut,
-	ZoomInThenOut,
+	ZoomRandomDirection,
+	ZoomAlternatingDirection,
 	PanLeftToRight,
 	PanRightToLeft,
+	PanHorizontalRandomDirection,
+	PanHorizontalAlternatingDirection,
 	PanTopToBottom,
 	PanBottomToTop,
+	PanVerticalRandomDirection,
+	PanVerticalAlternatingDirection,
 };
 
 enum class ScaleMode {
@@ -77,7 +80,7 @@ struct Config {
 	ScaleMode scale = ScaleMode::Fill;
 	Transition transition = Transition::Fade;
 	int slide_time_ms = 8000;
-	int transition_speed_ms = 700;
+	int transition_speed_ms = 1000;
 	bool loop = true;
 	bool randomize = false;
 	bool hide_when_done = false;
@@ -119,6 +122,9 @@ Dimensions max_dimensions(const std::vector<Dimensions> &sizes);
 int normalized_slide_time_ms(const Config &config);
 int normalized_transition_speed_ms(const Config &config);
 bool uses_transition(const Config &config);
+/* Time from a slide becoming current until the transition to the next begins. */
+double slide_interval_seconds(const Config &config);
+/* Full visible/motion lifetime, including the transition out when present. */
 double slide_duration_seconds(const Config &config);
 double transition_duration_seconds(const Config &config);
 
@@ -138,7 +144,6 @@ struct View {
 enum class MotionKind {
 	ZoomIn,
 	ZoomOut,
-	ZoomInOut,
 	PanLeftToRight,
 	PanRightToLeft,
 	PanTopToBottom,
@@ -149,7 +154,6 @@ struct MotionPlan {
 	MotionKind kind = MotionKind::ZoomIn;
 	Camera start;
 	Camera end;
-	Camera focus; /* Peak camera center for ZoomInOut. */
 	double max_zoom = 1.0;
 	bool ease = true;
 	/* True when the plan represents a real move (false for static/invalid input). */
@@ -163,16 +167,16 @@ struct MotionPlan {
 View base_view(const Dimensions &image, const Dimensions &output, ScaleMode scale);
 
 /*
- * Builds a deterministic motion plan. Random plans consume randomness from rng
- * to pick a concrete motion and focus; ZoomInOrOut consumes one draw to pick
- * between ZoomIn and ZoomOut. Explicit plans otherwise ignore rng.
- * ZoomInThenOut resolves to ZoomOut when alternate_zoom_out is true and ZoomIn
- * otherwise. resolved_kind (optional) receives the concrete kind selected for
- * Random, ZoomInOrOut and ZoomInThenOut.
+ * Builds a deterministic motion plan. Random chooses one of the six concrete
+ * motions and a random focus point; *RandomDirection modes consume one draw
+ * to pick between their two directions. *AlternatingDirection modes choose
+ * the second direction when alternate_direction is true and the first
+ * otherwise. Explicit non-random plans otherwise ignore rng. resolved_kind
+ * (optional) receives the concrete motion selected.
  */
 MotionPlan make_motion_plan(Motion requested, double zoom_percent, const Dimensions &image,
 			    const Dimensions &output, ScaleMode scale, bool ease, Rng &rng,
-			    MotionKind *resolved_kind = nullptr, bool alternate_zoom_out = false);
+			    MotionKind *resolved_kind = nullptr, bool alternate_direction = false);
 
 /* Evaluates the camera at progress [0, 1] and returns the viewport to sample. */
 View evaluate_motion(const MotionPlan &plan, double progress, const Dimensions &image,
