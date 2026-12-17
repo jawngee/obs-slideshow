@@ -64,9 +64,10 @@ The first `cmake --preset macos` downloads dependencies and prepares libobs; thi
 ```powershell
 cmake --preset windows-x64
 cmake --build --preset windows-x64 --config RelWithDebInfo
+cmake --install build_x64 --prefix release\RelWithDebInfo --config RelWithDebInfo
 ```
 
-The template stages the runnable bundle and resources under `build_x64\rundir\RelWithDebInfo\obs-ken-burns-slideshow\`. Copy that folder into `%APPDATA%\obs-studio\plugins\`, then restart OBS.
+The install step creates `release\RelWithDebInfo\obs-ken-burns-slideshow\` containing `bin\64bit\obs-ken-burns-slideshow.dll` and `data\locale\en-US.ini`. Copy that folder into `%APPDATA%\obs-studio\plugins\`, then restart OBS.
 
 ### Linux
 
