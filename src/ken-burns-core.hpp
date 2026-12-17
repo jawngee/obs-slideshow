@@ -38,6 +38,21 @@ enum class Transition {
 	Fade = 1,
 	Swipe = 2,
 	Slide = 3,
+	SlideOpposite = 4,
+	SwipeOpposite = 5,
+	SlideAdaptive = 6,
+	SwipeAdaptive = 7,
+};
+
+/*
+ * Direction of a directional transition on screen. Left is the default:
+ * content moves right-to-left (incoming appears from the right).
+ */
+enum class Direction {
+	Left,
+	Right,
+	Up,
+	Down,
 };
 
 enum class Motion {
@@ -192,6 +207,19 @@ const char *image_file_dialog_filter();
 
 const char *transition_id(Transition transition);
 Transition transition_from_id(const std::string &id);
+/*
+ * Returns the screen direction for a transition. Slide/Swipe always use the
+ * default Direction::Left. SlideOpposite/SwipeOpposite use the direction
+ * opposite to the resolved pan (for example PanLeftToRight uses a right-to-left
+ * transition); zoom motions and non-directional transitions use Direction::Left.
+ */
+Direction transition_direction(Transition transition, MotionKind slide_motion);
+/*
+ * Resolves adaptive transitions: SlideAdaptive/SwipeAdaptive fall back to Fade
+ * when slide_motion is a zoom, and otherwise behave like SlideOpposite/
+ * SwipeOpposite. Other transition modes are returned unchanged.
+ */
+Transition effective_transition(Transition transition, MotionKind slide_motion);
 const char *motion_id(Motion motion);
 Motion motion_from_id(const std::string &id);
 const char *scale_mode_id(ScaleMode mode);

@@ -171,6 +171,8 @@ void test_easing()
 	CHECK_NEAR(eased_transition_progress(Transition::Fade, 0.25), 0.25, kEps);
 	CHECK_NEAR(eased_transition_progress(Transition::Swipe, 0.25), 0.0625, kEps);
 	CHECK_NEAR(eased_transition_progress(Transition::Slide, 0.75), 0.9375, kEps);
+	CHECK_NEAR(eased_transition_progress(Transition::SwipeOpposite, 0.25), 0.0625, kEps);
+	CHECK_NEAR(eased_transition_progress(Transition::SlideOpposite, 0.75), 0.9375, kEps);
 	CHECK_NEAR(eased_transition_progress(Transition::Cut, 0.5), 0.5, kEps);
 }
 
@@ -200,6 +202,19 @@ void test_output_size_and_durations()
 	CHECK_NEAR(slide_interval_seconds(cfg), 8.0, kEps);
 	CHECK_NEAR(slide_duration_seconds(cfg), 8.7, kEps);
 	CHECK_NEAR(transition_duration_seconds(cfg), 0.7, kEps);
+
+	cfg.transition = Transition::SlideOpposite;
+	CHECK(uses_transition(cfg));
+	CHECK_NEAR(slide_duration_seconds(cfg), 8.7, kEps);
+	cfg.transition = Transition::SwipeOpposite;
+	CHECK(uses_transition(cfg));
+	CHECK_NEAR(slide_duration_seconds(cfg), 8.7, kEps);
+	cfg.transition = Transition::SlideAdaptive;
+	CHECK(uses_transition(cfg));
+	CHECK_NEAR(slide_duration_seconds(cfg), 8.7, kEps);
+	cfg.transition = Transition::SwipeAdaptive;
+	CHECK(uses_transition(cfg));
+	CHECK_NEAR(slide_duration_seconds(cfg), 8.7, kEps);
 
 	cfg.transition = Transition::Cut;
 	CHECK(!uses_transition(cfg));
@@ -656,10 +671,16 @@ void test_static_view_and_ids()
 	CHECK_NEAR(still.size_u, base.size_u, kEps);
 	CHECK_NEAR(still.size_v, base.size_v, kEps);
 
-	for (Transition t : {Transition::Cut, Transition::Fade, Transition::Swipe, Transition::Slide}) {
+	for (Transition t : {Transition::Cut, Transition::Fade, Transition::Swipe, Transition::Slide,
+			     Transition::SlideOpposite, Transition::SwipeOpposite,
+			     Transition::SlideAdaptive, Transition::SwipeAdaptive}) {
 		CHECK(transition_from_id(transition_id(t)) == t);
 	}
 	CHECK(transition_from_id("SWIPE") == Transition::Swipe);
+	CHECK(transition_from_id("slide_opposite") == Transition::SlideOpposite);
+	CHECK(transition_from_id("SWIPE_OPPOSITE") == Transition::SwipeOpposite);
+	CHECK(transition_from_id("SLIDE_ADAPTIVE") == Transition::SlideAdaptive);
+	CHECK(transition_from_id("swipe_adaptive") == Transition::SwipeAdaptive);
 	CHECK(transition_from_id("bogus") == Transition::Fade);
 
 	for (Motion m : {Motion::Random, Motion::ZoomIn, Motion::ZoomOut,
@@ -693,6 +714,52 @@ void test_static_view_and_ids()
 	}
 	CHECK(slide_mode_from_id("mode_manual") == SlideMode::Manual);
 	CHECK(slide_mode_from_id("bogus") == SlideMode::Auto);
+}
+
+void test_transition_direction()
+{
+	const MotionKind motions[] = {MotionKind::ZoomIn,          MotionKind::ZoomOut,
+				      MotionKind::PanLeftToRight, MotionKind::PanRightToLeft,
+				      MotionKind::PanTopToBottom, MotionKind::PanBottomToTop};
+
+	for (Transition t : {Transition::Cut, Transition::Fade, Transition::Swipe,
+			     Transition::Slide}) {
+		for (MotionKind m : motions)
+			CHECK(transition_direction(t, m) == Direction::Left);
+	}
+
+	for (Transition t : {Transition::SlideOpposite, Transition::SwipeOpposite,
+			     Transition::SlideAdaptive, Transition::SwipeAdaptive}) {
+		CHECK(transition_direction(t, MotionKind::ZoomIn) == Direction::Left);
+		CHECK(transition_direction(t, MotionKind::ZoomOut) == Direction::Left);
+		CHECK(transition_direction(t, MotionKind::PanLeftToRight) == Direction::Right);
+		CHECK(transition_direction(t, MotionKind::PanRightToLeft) == Direction::Left);
+		CHECK(transition_direction(t, MotionKind::PanTopToBottom) == Direction::Down);
+		CHECK(transition_direction(t, MotionKind::PanBottomToTop) == Direction::Up);
+	}
+
+	CHECK(effective_transition(Transition::SlideAdaptive, MotionKind::ZoomIn) ==
+	      Transition::Fade);
+	CHECK(effective_transition(Transition::SlideAdaptive, MotionKind::ZoomOut) ==
+	      Transition::Fade);
+	CHECK(effective_transition(Transition::SlideAdaptive, MotionKind::PanLeftToRight) ==
+	      Transition::SlideOpposite);
+	CHECK(effective_transition(Transition::SwipeAdaptive, MotionKind::ZoomOut) ==
+	      Transition::Fade);
+	CHECK(effective_transition(Transition::SwipeAdaptive, MotionKind::PanTopToBottom) ==
+	      Transition::SwipeOpposite);
+	CHECK(effective_transition(Transition::Slide, MotionKind::PanRightToLeft) ==
+	      Transition::Slide);
+	CHECK(effective_transition(Transition::Swipe, MotionKind::ZoomIn) == Transition::Swipe);
+	CHECK_NEAR(eased_transition_progress(
+			   effective_transition(Transition::SlideAdaptive, MotionKind::ZoomIn),
+			   0.25),
+		   0.25, kEps);
+	CHECK_NEAR(eased_transition_progress(
+			   effective_transition(Transition::SwipeAdaptive,
+						MotionKind::PanTopToBottom),
+			   0.25),
+		   0.0625, kEps);
 }
 
 void test_extensions()
@@ -865,6 +932,7 @@ int main()
 	test_rng_and_shuffle();
 	test_easing();
 	test_output_size_and_durations();
+	test_transition_direction();
 	test_base_views();
 	test_zoom_motion();
 	test_zoom_random_direction_motion();

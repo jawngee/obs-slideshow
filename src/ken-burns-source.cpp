@@ -77,6 +77,7 @@ uniform float2 center_a;
 uniform float2 size_a;
 uniform float2 center_b;
 uniform float2 size_b;
+uniform float2 slide_dir;
 uniform float progress;
 uniform float transition_type;
 uniform float state;
@@ -123,6 +124,10 @@ float4 PSKenBurns(VertInOut vert_in) : TARGET
 	if (state < 0.5)
 		return KB_B(p);
 
+	float s = dot(p, slide_dir);
+	float max_s = max(slide_dir.x, 0.0) + max(slide_dir.y, 0.0);
+	float edge = max_s - progress;
+
 	if (state < 1.5) {
 		if (transition_type < 0.5) {
 			float4 a = KB_A(p);
@@ -130,27 +135,27 @@ float4 PSKenBurns(VertInOut vert_in) : TARGET
 			return lerp(a, b, progress);
 		}
 		if (transition_type < 1.5) {
-			if (p.x < 1.0 - progress)
-				return KB_A(p);
-			return KB_B(p);
+			if (s > edge)
+				return KB_B(p);
+			return KB_A(p);
 		}
-		float t = progress;
-		if (p.x < 1.0 - t)
-			return KB_A(float2(p.x + t, p.y));
-		return KB_B(float2(p.x - (1.0 - t), p.y));
+		float2 uv_a = p + slide_dir * progress;
+		if (uv_a.x >= 0.0 && uv_a.x <= 1.0 && uv_a.y >= 0.0 && uv_a.y <= 1.0)
+			return KB_A(uv_a);
+		return KB_B(p - slide_dir * (1.0 - progress));
 	}
 
 	if (transition_type < 0.5)
 		return KB_B(p) * (1.0 - progress);
 
 	if (transition_type < 1.5) {
-		if (p.x < 1.0 - progress)
+		if (s < edge)
 			return KB_B(p);
 		return float4(0.0, 0.0, 0.0, 0.0);
 	}
 
-	float2 q = float2(p.x + progress, p.y);
-	if (q.x < 1.0)
+	float2 q = p + slide_dir * progress;
+	if (q.x >= 0.0 && q.x <= 1.0 && q.y >= 0.0 && q.y <= 1.0)
 		return KB_B(q);
 	return float4(0.0, 0.0, 0.0, 0.0);
 }
@@ -334,6 +339,7 @@ struct EffectParams {
 	gs_eparam_t *size_a = nullptr;
 	gs_eparam_t *center_b = nullptr;
 	gs_eparam_t *size_b = nullptr;
+	gs_eparam_t *slide_dir = nullptr;
 	gs_eparam_t *progress = nullptr;
 	gs_eparam_t *transition_type = nullptr;
 	gs_eparam_t *state = nullptr;
@@ -351,6 +357,7 @@ struct RenderSnapshot {
 	View previous_view;
 	int state = 0; /* 0: single, 1: previous -> current, 2: current -> transparent */
 	Transition transition = Transition::Fade;
+	Direction direction = Direction::Left;
 	double progress = 0.0;
 };
 
@@ -358,8 +365,12 @@ float transition_type_code(Transition transition)
 {
 	switch (transition) {
 	case Transition::Swipe:
+	case Transition::SwipeOpposite:
+	case Transition::SwipeAdaptive:
 		return 1.0f;
 	case Transition::Slide:
+	case Transition::SlideOpposite:
+	case Transition::SlideAdaptive:
 		return 2.0f;
 	case Transition::Fade:
 	case Transition::Cut:
@@ -1120,24 +1131,32 @@ struct KenBurnsSource {
 		snapshot.current_view = evaluate_slide_locked(current_, output_dims_);
 
 		if (ending_active_) {
+			const MotionKind motion = current_.use_plan ? current_.plan.kind
+								   : MotionKind::ZoomIn;
+			const Transition transition = effective_transition(cfg_.transition, motion);
 			snapshot.state = 2;
-			snapshot.transition = cfg_.transition;
+			snapshot.transition = transition;
+			snapshot.direction = transition_direction(transition, motion);
 			const double duration = transition_duration_seconds(cfg_);
 			snapshot.progress =
 				duration > 0.0
-					? eased_transition_progress(cfg_.transition,
+					? eased_transition_progress(transition,
 								    ending_elapsed_ / duration)
 					: 1.0;
 		} else if (transition_active_ && previous_.active) {
+			const MotionKind motion = previous_.use_plan ? previous_.plan.kind
+								    : MotionKind::ZoomIn;
+			const Transition transition = effective_transition(cfg_.transition, motion);
 			snapshot.state = 1;
-			snapshot.transition = cfg_.transition;
+			snapshot.transition = transition;
+			snapshot.direction = transition_direction(transition, motion);
 			snapshot.has_previous = true;
 			snapshot.previous_path = previous_.path;
 			snapshot.previous_view = evaluate_slide_locked(previous_, output_dims_);
 			const double duration = transition_duration_seconds(cfg_);
 			snapshot.progress =
 				duration > 0.0
-					? eased_transition_progress(cfg_.transition,
+					? eased_transition_progress(transition,
 								    transition_elapsed_ / duration)
 					: 1.0;
 		}
@@ -1339,12 +1358,13 @@ struct KenBurnsSource {
 		params_.size_a = gs_effect_get_param_by_name(effect_, "size_a");
 		params_.center_b = gs_effect_get_param_by_name(effect_, "center_b");
 		params_.size_b = gs_effect_get_param_by_name(effect_, "size_b");
+		params_.slide_dir = gs_effect_get_param_by_name(effect_, "slide_dir");
 		params_.progress = gs_effect_get_param_by_name(effect_, "progress");
 		params_.transition_type = gs_effect_get_param_by_name(effect_, "transition_type");
 		params_.state = gs_effect_get_param_by_name(effect_, "state");
 		if (!params_.tex_a || !params_.tex_b || !params_.center_a || !params_.size_a ||
-		    !params_.center_b || !params_.size_b || !params_.progress ||
-		    !params_.transition_type || !params_.state) {
+		    !params_.center_b || !params_.size_b || !params_.slide_dir ||
+		    !params_.progress || !params_.transition_type || !params_.state) {
 			blog(LOG_ERROR, "[obs-ken-burns-slideshow: '%s'] Ken Burns effect is missing expected parameters",
 			     obs_source_get_name(source));
 			destroy_effect();
@@ -1439,6 +1459,7 @@ struct KenBurnsSource {
 		vec2 size_a;
 		vec2 center_b;
 		vec2 size_b;
+		vec2 dir;
 		vec2_set(&center_a, static_cast<float>(previous_view.center_u),
 			 static_cast<float>(previous_view.center_v));
 		vec2_set(&size_a, static_cast<float>(previous_view.size_u),
@@ -1447,6 +1468,21 @@ struct KenBurnsSource {
 			 static_cast<float>(current_view.center_v));
 		vec2_set(&size_b, static_cast<float>(current_view.size_u),
 			 static_cast<float>(current_view.size_v));
+		switch (snapshot.direction) {
+		case Direction::Right:
+			vec2_set(&dir, -1.0f, 0.0f);
+			break;
+		case Direction::Up:
+			vec2_set(&dir, 0.0f, 1.0f);
+			break;
+		case Direction::Down:
+			vec2_set(&dir, 0.0f, -1.0f);
+			break;
+		case Direction::Left:
+		default:
+			vec2_set(&dir, 1.0f, 0.0f);
+			break;
+		}
 
 		gs_effect_set_texture_srgb(params_.tex_a, tex_a);
 		gs_effect_set_texture_srgb(params_.tex_b, tex_b);
@@ -1454,6 +1490,7 @@ struct KenBurnsSource {
 		gs_effect_set_vec2(params_.size_a, &size_a);
 		gs_effect_set_vec2(params_.center_b, &center_b);
 		gs_effect_set_vec2(params_.size_b, &size_b);
+		gs_effect_set_vec2(params_.slide_dir, &dir);
 		gs_effect_set_float(params_.progress, static_cast<float>(clamp01(snapshot.progress)));
 		gs_effect_set_float(params_.transition_type, transition_type_code(snapshot.transition));
 		gs_effect_set_float(params_.state, static_cast<float>(state));
@@ -1775,6 +1812,14 @@ obs_properties_t *kb_properties(void *data)
 				     transition_id(Transition::Swipe));
 	obs_property_list_add_string(p, KB_TEXT("Transition.Slide"),
 				     transition_id(Transition::Slide));
+	obs_property_list_add_string(p, KB_TEXT("Transition.SlideOpposite"),
+				     transition_id(Transition::SlideOpposite));
+	obs_property_list_add_string(p, KB_TEXT("Transition.SwipeOpposite"),
+				     transition_id(Transition::SwipeOpposite));
+	obs_property_list_add_string(p, KB_TEXT("Transition.SlideAdaptive"),
+				     transition_id(Transition::SlideAdaptive));
+	obs_property_list_add_string(p, KB_TEXT("Transition.SwipeAdaptive"),
+				     transition_id(Transition::SwipeAdaptive));
 
 	p = obs_properties_add_int(playback, S_SLIDE_TIME, KB_TEXT("SlideTime"), kMinSlideTimeMs,
 				   kMaxSlideTimeMs, 50);

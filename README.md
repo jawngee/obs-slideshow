@@ -21,7 +21,7 @@ Built and tested against OBS Studio **33.0.3** (libobs 33).
   - **Fit whole image** — contain scaling; the complete photo is shown, with transparent edges when aspect ratios differ.
 - **Playback compatible with Image Slideshow**
   - Image files and folders in the file list (folders are scanned non-recursively in alphabetical order).
-  - Slide time, transition speed, Cut / Fade / Swipe / Slide transitions, Loop, Randomize, Hide when done.
+  - Slide time, transition speed, Cut / Fade / Swipe / Slide / Slide Opposite / Swipe Opposite / Slide Adaptive / Swipe Adaptive transitions, Loop, Randomize, Hide when done.
   - Playback behavior: always play, stop/restart when activated, pause/unpause when hidden.
   - Automatic and manual slide modes.
   - Canvas size Auto, aspect ratios (`16:9`, `16:10`, `4:3`, `1:1`), or exact `WxH`.
@@ -103,7 +103,7 @@ Shared keys intentionally match OBS's built-in Image Slideshow settings.
 | Scaling | `kb_scale` | `fill` | `fill` (cover/crop) or `fit` (contain, transparent edges). |
 | Playback behavior | `playback_behavior` | `always_play` | `always_play`, `stop_restart`, `pause_unpause`. |
 | Slide mode | `slide_mode` | `mode_auto` | `mode_auto` or `mode_manual`. |
-| Transition | `transition` | `fade` | `cut`, `fade`, `swipe`, `slide`. |
+| Transition | `transition` | `fade` | `cut`, `fade`, `swipe`, `slide`, `slide_opposite`, `swipe_opposite`, `slide_adaptive`, `swipe_adaptive`. |
 | Slide time | `slide_time` | `8000` | 50–3,600,000 ms. |
 | Transition speed | `transition_speed` | `1000` | 0–3,600,000 ms. Ignored for Cut. |
 | Loop | `loop` | `true` | When off, playback stops after the last slide. |
@@ -115,6 +115,8 @@ Shared keys intentionally match OBS's built-in Image Slideshow settings.
 
 - As with OBS's built-in source, a slide with a Fade/Swipe/Slide transition stays on screen for `slide_time + transition_speed`: the transition to the next slide begins after `slide_time` and runs for `transition_speed` while the outgoing slide is still visible. Cut slides last `slide_time` (minimum 50 ms; transition slides have a 100 ms slide-time minimum).
 - Ken Burns progress spans the whole slide lifetime, so both the outgoing image and the incoming image keep moving during the transition. For a transitioned slide, motion runs from the start of its transition-in through the end of its transition-out.
+- **Slide Opposite** and **Swipe Opposite** derive their direction from the outgoing slide's resolved pan, reversing the pan's visual image motion: Pan Left to Right uses a left-to-right transition, Pan Right to Left uses right-to-left, Pan Top to Bottom uses top-to-bottom, and Pan Bottom to Top uses bottom-to-top. Zoom motions (and Random when it resolves to a zoom) use the default right-to-left direction. Regular Slide and Swipe always use the default right-to-left direction.
+- **Slide Adaptive** and **Swipe Adaptive** behave exactly like Slide Opposite and Swipe Opposite for pan motions, but use a Fade instead when the outgoing slide resolves to a zoom (or Ken Burns motion is disabled). This applies to random and alternating zoom directions as well.
 - Pan motions use the configured zoom as headroom. When the canvas and photo have the same aspect, panning needs zoom above 100%; at 100% a pan becomes a centered still. With a different aspect ratio, Fill mode may already have horizontal or vertical room to pan at 100%.
 - **Zoom Random Direction** randomly chooses zoom-in or zoom-out for each slide, centered on the photo with the configured zoom amount. **Zoom Alternating Direction** alternates zoom-in and zoom-out on every slide; the first slide zooms in, and restarting playback resets to zoom in.
 - **Pan Horizontal Random/Alternating Direction** and **Pan Vertical Random/Alternating Direction** apply the same random/alternating rule to horizontal and vertical pans. Alternation continues through automatic advances, loops and manual Next/Previous.
@@ -143,7 +145,7 @@ Shared keys intentionally match OBS's built-in Image Slideshow settings.
 - `src/ken-burns-core.{hpp,cpp}` — pure, deterministic slideshow logic: dimensions, camera/viewport math, motion plans, easing, shuffle, settings-ID mapping. No libobs dependency.
 - `src/image-probe.{hpp,cpp}` — dimension probing from file headers for PNG, JPEG, GIF, BMP, WebP, PSD and TGA.
 - `src/ken-burns-source.{hpp,cpp}` — libobs source implementation: settings, lifecycle, playback state machine, media/source callbacks, background preloading, texture cache and rendering.
-- The renderer is a single full-canvas custom effect created at runtime from embedded OBS effect source. It samples up to two textures (outgoing and current), each with its own viewport (`center` + normalized `size`), and implements crossfade, swipe, slide and fade-to-transparent without child sources or OBS transition sources.
+- The renderer is a single full-canvas custom effect created at runtime from embedded OBS effect source. It samples up to two textures (outgoing and current), each with its own viewport (`center` + normalized `size`), and implements crossfade, directional swipe, directional slide and fade-to-transparent without child sources or OBS transition sources.
 - Preloading queues only the upcoming image; the current image loads synchronously on the graphics thread if it is not already cached. Textures never leave the graphics thread, and cache entries are generation-stamped so settings changes discard stale images promptly.
 
 ## Tests
@@ -156,9 +158,9 @@ cmake --build build_macos --config RelWithDebInfo --target ken-burns-core-tests
 ctest --test-dir build_macos -C RelWithDebInfo --output-on-failure
 ```
 
-The tests cover RNG/shuffle, easing, size/aspect resolution, duration rules, Fill/Fit viewports, every Ken Burns motion style (including random and alternating zoom/pan directions), bounds invariants across mixed aspect ratios, ID parsing, extension filtering, and header parsing for each supported format.
+The tests cover RNG/shuffle, easing, size/aspect resolution, duration rules, Fill/Fit viewports, every Ken Burns motion style (including random and alternating zoom/pan directions), opposite transition direction mapping, bounds invariants across mixed aspect ratios, ID parsing, extension filtering, and header parsing for each supported format.
 
-For end-to-end verification, the plugin was exercised inside OBS Studio 33.0.3 over obs-websocket: zoom and pan motion, random/alternating zoom and pan directions, continuous motion through transitions, all four transitions, manual mode and media controls, stop/restart/pause behaviors across scene activation, loop off with hold and hide, randomized one-pass playback, Fit/Fill output, animated GIFs, folder expansion, format coverage, corrupt-file skipping, live settings updates, and properties UI localization/disabled states.
+For end-to-end verification, the plugin was exercised inside OBS Studio 33.0.3 over obs-websocket: zoom and pan motion, random/alternating zoom and pan directions, continuous motion through transitions, all eight transition modes, manual mode and media controls, stop/restart/pause behaviors across scene activation, loop off with hold and hide, randomized one-pass playback, Fit/Fill output, animated GIFs, folder expansion, format coverage, corrupt-file skipping, live settings updates, and properties UI localization/disabled states.
 
 ## Credits and License
 

@@ -184,7 +184,8 @@ double cubic_ease_in_out(double t)
 double eased_transition_progress(Transition transition, double linear_progress)
 {
 	linear_progress = clamp01(linear_progress);
-	if (transition == Transition::Swipe || transition == Transition::Slide)
+	if (transition == Transition::Swipe || transition == Transition::Slide ||
+	    transition == Transition::SwipeOpposite || transition == Transition::SlideOpposite)
 		return cubic_ease_in_out(linear_progress);
 	return linear_progress;
 }
@@ -494,6 +495,14 @@ const char *transition_id(Transition transition)
 		return "swipe";
 	case Transition::Slide:
 		return "slide";
+	case Transition::SlideOpposite:
+		return "slide_opposite";
+	case Transition::SwipeOpposite:
+		return "swipe_opposite";
+	case Transition::SlideAdaptive:
+		return "slide_adaptive";
+	case Transition::SwipeAdaptive:
+		return "swipe_adaptive";
 	case Transition::Fade:
 	default:
 		return "fade";
@@ -508,7 +517,52 @@ Transition transition_from_id(const std::string &id)
 		return Transition::Swipe;
 	if (iequals(id, "slide"))
 		return Transition::Slide;
+	if (iequals(id, "slide_opposite"))
+		return Transition::SlideOpposite;
+	if (iequals(id, "swipe_opposite"))
+		return Transition::SwipeOpposite;
+	if (iequals(id, "slide_adaptive"))
+		return Transition::SlideAdaptive;
+	if (iequals(id, "swipe_adaptive"))
+		return Transition::SwipeAdaptive;
 	return Transition::Fade;
+}
+
+Transition effective_transition(Transition transition, MotionKind slide_motion)
+{
+	const bool zoom = slide_motion == MotionKind::ZoomIn || slide_motion == MotionKind::ZoomOut;
+	if (transition == Transition::SlideAdaptive)
+		return zoom ? Transition::Fade : Transition::SlideOpposite;
+	if (transition == Transition::SwipeAdaptive)
+		return zoom ? Transition::Fade : Transition::SwipeOpposite;
+	return transition;
+}
+
+Direction transition_direction(Transition transition, MotionKind slide_motion)
+{
+	transition = effective_transition(transition, slide_motion);
+	if (transition != Transition::SlideOpposite && transition != Transition::SwipeOpposite)
+		return Direction::Left;
+
+	/*
+	 * Pan modes move the viewport across the photo while the image content
+	 * drifts the other way. Opposite transitions travel opposite that visual
+	 * content motion. Zooms have no direction and use the default right-to-left.
+	 */
+	switch (slide_motion) {
+	case MotionKind::PanLeftToRight:
+		return Direction::Right;
+	case MotionKind::PanRightToLeft:
+		return Direction::Left;
+	case MotionKind::PanTopToBottom:
+		return Direction::Down;
+	case MotionKind::PanBottomToTop:
+		return Direction::Up;
+	case MotionKind::ZoomIn:
+	case MotionKind::ZoomOut:
+	default:
+		return Direction::Left;
+	}
 }
 
 const char *motion_id(Motion motion)
