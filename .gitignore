@@ -1,0 +1,17 @@
+# Build outputs and downloaded dependencies
+/build_*/
+/release/
+/.deps/
+/.ccache/
+/.cmake/
+
+# Local test assets
+/tests/tmp/
+*.log
+
+# Lock files
+*.lock.json
+
+# macOS
+.DS_Store
+/cmake/.CMakeBuildNumber
